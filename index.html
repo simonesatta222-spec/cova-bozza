@@ -261,6 +261,14 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .v-prendi[disabled]{opacity:.4;cursor:not-allowed;transform:none}
 .v-torna{font-size:13px;font-weight:700;color:#fff;opacity:.85}
 .sotto-h{font-size:14px;margin:-10px 0 18px;opacity:.7}
+.invito{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:20%;gap:14px;color:#fff;text-align:center;
+  background:rgba(20,14,9,.55);backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .6s var(--ease)}
+.invito.on{opacity:1}
+.inv-tel{animation:dondola 2.2s ease-in-out infinite;transform-origin:50% 90%}
+@keyframes dondola{0%,100%{transform:rotate(-16deg)}50%{transform:rotate(16deg)}}
+.inv-frecce{display:flex;gap:70px;font-size:22px;opacity:.8;margin-top:-6px}
+.inv-testo{font-family:"Fraunces",serif;font-variation-settings:"SOFT" 100;font-size:26px;line-height:1.1;padding:0 24px}
+.vista-card{z-index:5}.inv-sotto{font-size:12px;opacity:.7;letter-spacing:.06em}
 /* persone */
 .stepper{display:flex;align-items:center;gap:12px}
 .stepper button{width:28px;height:28px;border-radius:50%;border:.5px solid rgba(33,25,18,.35);font-size:16px;line-height:1;display:grid;place-items:center;transition:all .4s var(--ease);flex-shrink:0}
@@ -586,6 +594,8 @@ function telefonoVista(){ return matchMedia("(pointer: coarse)").matches; }
 function creaVista(box, piccola){
   box.insertAdjacentHTML("beforeend", `<div class="vista">
     <div class="entra"><div class="pano"></div></div><div class="vista-ombra"></div>
+    <div class="invito"><div class="inv-tel"><svg viewBox="0 0 40 64" width="40" height="64"><rect x="3" y="2" width="34" height="60" rx="8" fill="none" stroke="#fff" stroke-width="3"/><rect x="15" y="7" width="10" height="3" rx="1.5" fill="#fff"/></svg></div>
+      <div class="inv-frecce"><span>←</span><span>→</span></div><div class="inv-testo">Ruota leggermente il telefono</div><div class="inv-sotto">oppure trascina col dito</div></div>
     <div class="vista-su"><span class="mini">Visuale dal tuo posto</span><span class="trascina">← trascina per guardarti intorno →</span></div>
     <div class="vista-card"><div class="v-testo"><div class="v-nome"></div><div class="v-info"></div><div class="v-avviso"></div></div>
       <div class="v-btn"><button type="button" class="btn v-prendi">${piccola ? "Prendo questo posto" : "Prenota questo posto"}</button><button type="button" class="v-torna">← Torna alla mappa</button></div></div>
@@ -603,7 +613,7 @@ function creaVista(box, piccola){
   };
   // trascinare con dito o mouse
   let drag = null;
-  v.addEventListener("pointerdown", e => { if (e.target.closest(".vista-card")) return; drag = {sx:e.clientX, x0:v._x}; v.classList.add("presa");
+  v.addEventListener("pointerdown", e => { if (e.target.closest(".vista-card")) return; drag = {sx:e.clientX, x0:v._x}; v.classList.add("presa"); nascondiInvito(v); v._meta = null;
     try { v.setPointerCapture(e.pointerId); } catch (_) {} });
   v.addEventListener("pointermove", e => { if (drag) spostaVista(v, drag.x0 + (e.clientX - drag.sx)); });
   const lascia = () => { drag = null; v.classList.remove("presa"); };
@@ -653,7 +663,12 @@ function apriVista(box, z, i, pin, piccola){
   attivaInclinazione(v);
   setTimeout(() => v.classList.add("on"), 380);
   cancelAnimationFrame(giro);
-  const gira = () => { if (!v._drag() && !v._inclinato && v.classList.contains("on")) { if (spostaVista(v, v._x + v._dir * .35)) v._dir *= -1; } giro = requestAnimationFrame(gira); };
+  const gira = () => {
+    if (!v._drag() && v.classList.contains("on")) {
+      if (v._meta != null) spostaVista(v, v._x + (v._meta - v._x) * MORBIDO);           // segue l'inclinazione, morbido
+      else if (!v._inclinato && spostaVista(v, v._x + v._dir * .35)) v._dir *= -1;      // computer: si muove piano da sola
+    }
+    giro = requestAnimationFrame(gira); };
   giro = requestAnimationFrame(gira);
   const stato = Object.assign({}, history.state || {}, {vista: 1});
   history.pushState(stato, "");
@@ -662,24 +677,45 @@ function apriVista(box, z, i, pin, piccola){
 /* sul telefono: inclinando il telefono ti guardi intorno (come negli stadi) */
 let inclina = null;
 const telefono = matchMedia("(pointer: coarse)").matches;
+/* i piccoli tremolii della mano non muovono niente: si parte solo oltre SOGLIA gradi,
+   e il movimento è ammorbidito (la foto insegue piano la posizione, non scatta) */
+const SOGLIA = 7, VELOCITA = 7, MORBIDO = .08;
+let attesaTimer = null;
+function mostraInvito(v, testo){
+  const inv = v.querySelector(".invito");
+  if (testo) inv.querySelector(".inv-testo").textContent = testo;
+  inv.classList.add("on");
+}
+function nascondiInvito(v){ v.querySelector(".invito").classList.remove("on"); }
 function attivaInclinazione(v){
-  if (!telefono || !("DeviceOrientationEvent" in window)) return;
+  v._inclinato = false; v._meta = null;
+  if (!telefono) return;
+  if (!("DeviceOrientationEvent" in window)) { mostraInvito(v, "Trascina col dito per guardarti intorno"); setTimeout(() => nascondiInvito(v), 2600); return; }
+  v._inclinato = true;                       // sul telefono niente movimento automatico: comanda la mano
+  mostraInvito(v, "Ruota leggermente il telefono");
+  setTimeout(() => nascondiInvito(v), 5000);
   const parti = () => {
-    let base = null;
+    let base = null, arrivato = false;
     if (inclina) removeEventListener("deviceorientation", inclina);
     inclina = e => {
       if (e.gamma == null || !v.classList.contains("on")) return;
-      if (base === null || v._drag()) { base = e.gamma; v._x0 = v._x; return; }
-      v._inclinato = true;
-      spostaVista(v, v._x0 - (e.gamma - base) * 9);
+      if (base === null || v._drag()) { base = e.gamma; v._x0 = v._x; v._meta = null; return; }
+      const d = e.gamma - base;
+      if (Math.abs(d) < SOGLIA) { if (arrivato) v._meta = v._x0; return; }   // zona ferma
+      if (!arrivato) { arrivato = true; nascondiInvito(v); clearTimeout(attesaTimer); }
+      v._meta = v._x0 - Math.sign(d) * (Math.abs(d) - SOGLIA) * VELOCITA;
     };
     addEventListener("deviceorientation", inclina);
+    // se il telefono non manda movimenti (permesso negato, sensore assente) si passa al dito
+    clearTimeout(attesaTimer);
+    attesaTimer = setTimeout(() => { if (!arrivato && base === null) { mostraInvito(v, "Trascina col dito per guardarti intorno"); setTimeout(() => nascondiInvito(v), 2600); v._inclinato = false; } }, 2500);
   };
   if (typeof DeviceOrientationEvent.requestPermission === "function")   // iPhone: chiede il permesso al primo tocco
-    DeviceOrientationEvent.requestPermission().then(s => { if (s === "granted") parti(); }).catch(() => {});
+    DeviceOrientationEvent.requestPermission().then(s => { if (s === "granted") parti(); else { mostraInvito(v, "Trascina col dito per guardarti intorno"); v._inclinato = false; setTimeout(() => nascondiInvito(v), 2600); } }).catch(() => parti());
   else parti();
 }
 function chiudiVista(){
+  clearTimeout(attesaTimer); document.querySelectorAll(".invito.on").forEach(i => i.classList.remove("on"));
   if (inclina) { removeEventListener("deviceorientation", inclina); inclina = null; }
   document.querySelectorAll(".vista").forEach(v => v._inclinato = false);
   cancelAnimationFrame(giro);
